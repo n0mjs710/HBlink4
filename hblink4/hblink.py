@@ -2936,7 +2936,11 @@ class HBProtocol(asyncio.DatagramProtocol):
             self._load_repeater_tg_config(repeater_id, repeater)
             
             self._send_packet(b''.join([RPTACK, repeater_id]), addr)
-            LOGGER.info(f'Repeater {rid_to_int(repeater_id)} ({repeater.get_callsign_str()}) configured successfully')
+            # Identity fields go in this line so an operator can see what a client
+            # is (and what to put in connection_type_detection) without debug logging.
+            LOGGER.info(f'Repeater {rid_to_int(repeater_id)} ({repeater.get_callsign_str()}) configured successfully'
+                        f' - type={repeater.connection_type}, software={safe_decode_bytes(repeater.software_id)},'
+                        f' package={safe_decode_bytes(repeater.package_id)}')
             LOGGER.debug(f'Repeater state after config: id={rid_to_int(repeater_id)}, state={repeater.connection_state}, addr={repeater.sockaddr}')
             
             # Emit detailed repeater info (sent once on connection)

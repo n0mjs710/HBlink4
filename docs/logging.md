@@ -64,7 +64,7 @@ The following log levels are available, in order of increasing severity:
 2024-01-20 10:15:30 - INFO - Repeater 312100 (WA0EDA-1) login request from 192.168.1.100:62031
 2024-01-20 10:15:30 - DEBUG - Processing login for repeater ID 312100 from 192.168.1.100:62031
 2024-01-20 10:15:31 - INFO - Repeater 312100 (WA0EDA-1) authenticated successfully
-2024-01-20 10:15:31 - INFO - Repeater 312100 (WA0EDA-1) configured successfully
+2024-01-20 10:15:31 - INFO - Repeater 312100 (WA0EDA-1) configured successfully - type=repeater, software=20240115_MMDVMHost, package=MMDVM
 ```
 
 ## Log Rotation
