@@ -48,7 +48,7 @@ from .constants import (
     MSTNAK, MSTPONG, RPTPING, RPTACK, RPTP, RPTO, DMRA,
     PENDING_LOGIN_TIMEOUT
 )
-from .access_control import RepeaterMatcher
+from .access_control import RepeaterMatcher, BlacklistError
 from .events import EventEmitter
 from .user_cache import UserCache
 from .utils import (
@@ -2805,6 +2805,9 @@ class HBProtocol(asyncio.DatagramProtocol):
             self._send_packet(b''.join([RPTACK, repeater_id]), addr)
             LOGGER.info(f'Repeater {rid_to_int(repeater_id)} authenticated successfully from {ip}:{port}')
 
+        except BlacklistError as e:
+            self._send_nak(repeater_id, addr, reason=f"Blacklisted by '{e.pattern_name}' ({e.reason}); incumbent retained")
+
         except Exception as e:
             LOGGER.error(f'Authentication error for repeater {rid_to_int(repeater_id)} from {ip}:{port}: {str(e)}')
             self._send_nak(repeater_id, addr)
@@ -2852,6 +2855,10 @@ class HBProtocol(asyncio.DatagramProtocol):
                 LOGGER.warning(f'Repeater {rid_to_int(repeater_id)} failed authentication')
                 self._send_nak(repeater_id, addr, reason="Authentication failed")
                 self._remove_repeater(repeater_id, "auth_failed")
+
+        except BlacklistError as e:
+            self._send_nak(repeater_id, addr, reason=f"Blacklisted by '{e.pattern_name}' ({e.reason})")
+            self._remove_repeater(repeater_id, "blacklisted")
                 
         except Exception as e:
             LOGGER.error(f'Authentication error for repeater {rid_to_int(repeater_id)}: {str(e)}')
@@ -2888,6 +2895,24 @@ class HBProtocol(asyncio.DatagramProtocol):
             repeater.connection_type = detect_connection_type(
                 repeater.software_id, repeater.package_id, self._config
             )
+
+            # Callsign and connection type first become known here, so this is
+            # where those blacklist entries are enforced. It must run before the
+            # repeater is marked connected: a NAK here replaces the final RPTACK,
+            # and the repeater never becomes routable.
+            try:
+                self._matcher.check_blacklist(
+                    rid_to_int(repeater_id), repeater.get_callsign_str(), repeater.connection_type
+                )
+            except BlacklistError as e:
+                self._send_nak(repeater_id, addr, reason=(
+                    f"Blacklisted by '{e.pattern_name}' ({e.reason}) - "
+                    f"callsign={repeater.get_callsign_str()}, type={repeater.connection_type}, "
+                    f"software={safe_decode_bytes(repeater.software_id)}, "
+                    f"package={safe_decode_bytes(repeater.package_id)}"
+                ))
+                self._remove_repeater(repeater_id, "blacklisted")
+                return
             
             # Log detailed configuration at debug level
             LOGGER.debug(f'Repeater {rid_to_int(repeater_id)} config:'

@@ -145,6 +145,15 @@ DEFAULT_NETWORK_SOFTWARE = [
     'hblink', 'freedmr', 'brandmeister', 'xlx'
 ]
 
+# Non-radio endpoints (smartphone/desktop apps). Empty by default: the operator
+# names the apps they see, so an unconfigured server classifies nothing as 'app'.
+DEFAULT_APP_PACKAGES = []
+DEFAULT_APP_SOFTWARE = []
+
+# Every value detect_connection_type() can return. The blacklist validates its
+# connection_types entries against this so a typo fails at startup, not silently.
+CONNECTION_TYPES = ('repeater', 'hotspot', 'network', 'app', 'unknown')
+
 
 def detect_connection_type(software_id: bytes, package_id: bytes = None, config: dict = None) -> str:
     """
@@ -154,7 +163,11 @@ def detect_connection_type(software_id: bytes, package_id: bytes = None, config:
     - 'repeater': Full repeaters, club sites
     - 'hotspot': Personal hotspots (Pi-Star, WPSD, MMDVM_HS boards, simplex/DMO)
     - 'network': Network inbound connections (HBlink, FreeDMR, BrandMeister)
+    - 'app': Non-radio endpoints such as smartphone apps (operator-configured)
     - 'unknown': Unrecognized - defaults shown in "Other" section
+
+    App patterns are checked first, against both package_id and software_id,
+    so an app is identified even when its other field looks like a hotspot.
     
     Args:
         software_id: Raw bytes from RPTC packet (40 bytes, null-padded)
@@ -162,53 +175,62 @@ def detect_connection_type(software_id: bytes, package_id: bytes = None, config:
         config: Optional config dict with connection_type_detection settings
         
     Returns:
-        Connection type string: 'repeater', 'hotspot', 'network', or 'unknown'
+        Connection type string: one of CONNECTION_TYPES
     """
-    # Load patterns from config or use defaults
+    # Load patterns from config or use defaults. Lowercased because the incoming
+    # IDs are lowercased; a mixed-case config entry must still match.
     detection_config = (config or {}).get('connection_type_detection', {})
-    
-    hotspot_packages = detection_config.get('hotspot_packages', DEFAULT_HOTSPOT_PACKAGES)
-    network_packages = detection_config.get('network_packages', DEFAULT_NETWORK_PACKAGES)
-    repeater_packages = detection_config.get('repeater_packages', DEFAULT_REPEATER_PACKAGES)
-    hotspot_software = detection_config.get('hotspot_software', DEFAULT_HOTSPOT_SOFTWARE)
-    network_software = detection_config.get('network_software', DEFAULT_NETWORK_SOFTWARE)
+
+    def _patterns(key, default):
+        return [p.lower() for p in detection_config.get(key, default)]
+
+    hotspot_packages = _patterns('hotspot_packages', DEFAULT_HOTSPOT_PACKAGES)
+    network_packages = _patterns('network_packages', DEFAULT_NETWORK_PACKAGES)
+    repeater_packages = _patterns('repeater_packages', DEFAULT_REPEATER_PACKAGES)
+    hotspot_software = _patterns('hotspot_software', DEFAULT_HOTSPOT_SOFTWARE)
+    network_software = _patterns('network_software', DEFAULT_NETWORK_SOFTWARE)
+    app_packages = _patterns('app_packages', DEFAULT_APP_PACKAGES)
+    app_software = _patterns('app_software', DEFAULT_APP_SOFTWARE)
+
+    pkg_str = package_id.decode('utf-8', errors='ignore').strip('\x00').strip().lower() if package_id else ''
+    sw_str = software_id.decode('utf-8', errors='ignore').strip('\x00').strip().lower() if software_id else ''
+
+    # Apps first, on either field
+    if pkg_str and any(x in pkg_str for x in app_packages):
+        return 'app'
+    if sw_str and any(x in sw_str for x in app_software):
+        return 'app'
     
     # Try package_id first (more reliable)
-    if package_id:
-        pkg_str = package_id.decode('utf-8', errors='ignore').strip().lower()
+    if pkg_str:
+        # Check network first (server connections)
+        for network_pkg in network_packages:
+            if network_pkg in pkg_str:
+                return 'network'
         
-        if pkg_str:
-            # Check network first (server connections)
-            for network_pkg in network_packages:
-                if network_pkg in pkg_str:
-                    return 'network'
-            
-            # Check hotspot patterns
-            for hotspot_pkg in hotspot_packages:
-                if hotspot_pkg in pkg_str:
-                    return 'hotspot'
-            
-            # Check repeater patterns
-            for repeater_pkg in repeater_packages:
-                if repeater_pkg in pkg_str:
-                    return 'repeater'
-            
-            # Generic "MMDVM" without qualifiers - likely a repeater
-            if pkg_str == 'mmdvm':
+        # Check hotspot patterns
+        for hotspot_pkg in hotspot_packages:
+            if hotspot_pkg in pkg_str:
+                return 'hotspot'
+        
+        # Check repeater patterns
+        for repeater_pkg in repeater_packages:
+            if repeater_pkg in pkg_str:
                 return 'repeater'
+        
+        # Generic "MMDVM" without qualifiers - likely a repeater
+        if pkg_str == 'mmdvm':
+            return 'repeater'
     
     # Fallback to software_id if package_id didn't match
-    if software_id:
-        sw_str = software_id.decode('utf-8', errors='ignore').strip().lower()
+    if sw_str:
+        # Known network software
+        if any(x in sw_str for x in network_software):
+            return 'network'
         
-        if sw_str:
-            # Known network software
-            if any(x in sw_str for x in network_software):
-                return 'network'
-            
-            # Pi-Star/WPSD variants are typically hotspots
-            if any(x in sw_str for x in hotspot_software):
-                return 'hotspot'
+        # Pi-Star/WPSD variants are typically hotspots
+        if any(x in sw_str for x in hotspot_software):
+            return 'hotspot'
     
     return 'unknown'
 

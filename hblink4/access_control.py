@@ -6,6 +6,8 @@ import re
 from typing import Optional, Dict, Any, List, Tuple, Union, Literal
 from dataclasses import dataclass, field
 
+from .utils import CONNECTION_TYPES
+
 MatchType = Literal['specific_id', 'id_range', 'callsign']
 PatternValue = Union[List[int], List[Tuple[int, int]], List[str]]
 
@@ -47,6 +49,9 @@ class BlacklistMatch:
     ids: List[int] = field(default_factory=list)
     id_ranges: List[Tuple[int, int]] = field(default_factory=list)
     callsigns: List[str] = field(default_factory=list)
+    # Detected type from the RPTC packet (see utils.detect_connection_type).
+    # Only known once RPTC arrives, so it is only enforced in _handle_config.
+    connection_types: List[str] = field(default_factory=list)
     reason: str = ''
 
     def __post_init__(self):
@@ -57,6 +62,13 @@ class BlacklistMatch:
             validate_pattern('id_range', self.id_ranges)
         if self.callsigns:
             validate_pattern('callsign', self.callsigns)
+        if not isinstance(self.connection_types, list):
+            raise InvalidPatternError(f"Blacklist '{self.name}': connection_types must be a list")
+        bad = [t for t in self.connection_types if t not in CONNECTION_TYPES]
+        if bad:
+            raise InvalidPatternError(
+                f"Blacklist '{self.name}': unknown connection type(s) {bad}; "
+                f"valid types are {list(CONNECTION_TYPES)}")
 
 @dataclass
 class RepeaterConfig:
@@ -119,6 +131,7 @@ class RepeaterMatcher:
             ids = match_dict.get('ids', [])
             id_ranges = [tuple(r) for r in match_dict.get('id_ranges', [])]
             callsigns = match_dict.get('callsigns', [])
+            connection_types = match_dict.get('connection_types', [])
             
             result.append(BlacklistMatch(
                 name=pattern['name'],
@@ -126,6 +139,7 @@ class RepeaterMatcher:
                 ids=ids,
                 id_ranges=id_ranges,
                 callsigns=callsigns,
+                connection_types=connection_types,
                 reason=pattern['reason']
             ))
         return result
@@ -173,11 +187,25 @@ class RepeaterMatcher:
         
         return False
 
-    def _check_blacklist(self, radio_id: int, callsign: Optional[str] = None) -> None:
+    def _check_blacklist(self, radio_id: int, callsign: Optional[str] = None,
+                         connection_type: Optional[str] = None) -> None:
         """Check if a repeater matches any blacklist patterns"""
         for pattern in self.blacklist:
             if self._match_pattern(radio_id, callsign, pattern):
                 raise BlacklistError(pattern.name, pattern.reason)
+            if connection_type and connection_type in pattern.connection_types:
+                raise BlacklistError(pattern.name, pattern.reason)
+
+    def check_blacklist(self, radio_id: int, callsign: Optional[str] = None,
+                        connection_type: Optional[str] = None) -> None:
+        """
+        Check a repeater against every blacklist match type, including the
+        detected connection type. Call once RPTC has supplied callsign and type.
+
+        Raises:
+            BlacklistError: If the repeater matches any blacklist pattern
+        """
+        self._check_blacklist(radio_id, callsign, connection_type)
 
     def get_repeater_config(self, radio_id: int, callsign: Optional[str] = None) -> Optional[RepeaterConfig]:
         """

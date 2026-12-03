@@ -1214,6 +1214,7 @@
                     'repeater': '📶',
                     'hotspot': '📱',
                     'network': '🔗',
+                    'app': '📲',
                     'unknown': '❓'
                 };
                 const icon = connectionIcons[details.connection_type] || '📶';
@@ -1493,7 +1494,8 @@
                 repeater: connected.filter(r => r.connection_type === 'repeater'),
                 hotspot: connected.filter(r => r.connection_type === 'hotspot'),
                 network: connected.filter(r => r.connection_type === 'network'),
-                unknown: connected.filter(r => !r.connection_type || r.connection_type === 'unknown')
+                // Anything without its own section (unknown, app, future types) lands in Other
+                unknown: connected.filter(r => !['repeater', 'hotspot', 'network'].includes(r.connection_type))
             };
             
             // Update total count in stats (inbound + connected outbound)

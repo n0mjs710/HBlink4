@@ -303,7 +303,9 @@ The `connection_type_detection` section configures how connected devices are cat
 - 📶 **Repeaters** - Full duplex repeaters and club sites
 - 📱 **Hotspots** - Personal hotspots (Pi-Star, WPSD, MMDVM_HS boards)
 - 🔗 **Network Inbound** - Servers connecting to us (HBlink, FreeDMR, BrandMeister)
-- ❓ **Other** - Unrecognized connection types
+- ❓ **Other** - Unrecognized connection types, and apps (📲)
+
+The detected type is also something you can [blacklist](#blacklist-rules). The `app` type exists for that: list the software or package IDs of non-radio clients (smartphone apps, for example) under `app_software` / `app_packages`, then add a blacklist pattern matching `"connection_types": ["app"]`.
 
 ```json
 {
@@ -324,7 +326,9 @@ The `connection_type_detection` section configures how connected devices are cat
         ],
         "network_software": [
             "hblink", "freedmr", "brandmeister", "xlx"
-        ]
+        ],
+        "app_packages": [],
+        "app_software": ["phoneapp"]
     }
 }
 ```
@@ -336,12 +340,17 @@ The `connection_type_detection` section configures how connected devices are cat
 | `repeater_packages` | array | Package ID substrings that identify repeaters |
 | `hotspot_software` | array | Software ID substrings that identify hotspots (fallback) |
 | `network_software` | array | Software ID substrings that identify network links (fallback) |
+| `app_packages` | array | Package ID substrings that identify non-radio apps (default: empty) |
+| `app_software` | array | Software ID substrings that identify non-radio apps (default: empty) |
+
+Each list you include replaces that list's built-in default; lists you leave out keep their defaults. So adding just `app_software` does not disturb hotspot or repeater detection.
 
 ### Detection Logic
 
-1. **Primary**: Match against `package_id` field from the RPTC config packet
-2. **Fallback**: If no package_id match, check `software_id` field
-3. **Default**: If neither matches, connection appears in "Other" section
+1. **Apps first**: `app_packages` against `package_id`, then `app_software` against `software_id`. An app is identified even if its other field looks like a hotspot.
+2. **Primary**: Match against `package_id` field from the RPTC config packet
+3. **Fallback**: If no package_id match, check `software_id` field
+4. **Default**: If neither matches, connection appears in "Other" section
 
 **Matching behavior:**
 - All matching is **case-insensitive** (`MMDVM_HS` matches `mmdvm_hs`)
@@ -400,7 +409,7 @@ See [Hang Time Documentation](hang_time.md) for detailed explanation of these fe
 
 ## Blacklist Rules
 
-The `blacklist` section defines patterns for blocking unwanted repeaters. Each pattern can match by ID, ID range, or callsign.
+The `blacklist` section defines patterns for blocking unwanted repeaters. Each pattern can match by ID, ID range, callsign, or detected connection type.
 
 ```json
 {
@@ -413,6 +422,7 @@ The `blacklist` section defines patterns for blocking unwanted repeaters. Each p
                     "ids": [123456, 123457]
                     // OR "id_ranges": [[100000, 199999]]
                     // OR "callsigns": ["BADACTOR*"]
+                    // OR "connection_types": ["app"]
                 },
                 "reason": "Reason for blocking"
             }
@@ -427,15 +437,18 @@ The `blacklist` section defines patterns for blocking unwanted repeaters. Each p
 |-------|------|-------------|
 | `name` | string | Unique name for the blacklist pattern |
 | `description` | string | Detailed description of the pattern |
-| `match` | object | One of three match types (see below) |
+| `match` | object | One or more match types (see below) |
 | `reason` | string | Reason shown when blocking a repeater |
 
 ### Match Types
 
-Patterns support three match types (one or more per pattern):
+Patterns support four match types (one or more per pattern):
 - **Specific IDs**: `"ids"` - Array of DMR IDs
 - **ID Ranges**: `"id_ranges"` - Array of [start, end] ranges (inclusive)
 - **Callsign Patterns**: `"callsigns"` - Array of patterns with "*" wildcards
+- **Connection Types**: `"connection_types"` - Array of detected types: `repeater`, `hotspot`, `network`, `app`, `unknown` (see [Connection Type Detection](#connection-type-detection)). Anything else is a startup error.
+
+**When each is checked:** IDs and ID ranges are refused at login. Callsign and connection type arrive in the repeater's config packet, so those are refused at that step: the repeater gets a NAK in place of its final acknowledgement and is never connected. The log line names the pattern and shows the callsign, type, software ID and package ID.
 
 Multiple match types in a single pattern are combined with OR logic (any match triggers the rule).
 
